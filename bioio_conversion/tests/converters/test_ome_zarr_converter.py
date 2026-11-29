@@ -4,6 +4,7 @@ import re
 from typing import List, Optional, Tuple, Union
 
 import pytest
+import zarr
 from bioio import BioImage
 from numpy.testing import assert_array_equal
 
@@ -484,6 +485,28 @@ def test_channel_order_keeps_explicit_channels_as_given(
 
     bio_out = BioImage(str(tmp_path / "explicit_Image_0.ome.zarr")).reader
     assert bio_out.channel_names == labels
+
+
+@pytest.mark.parametrize(
+    "auto_channel_colors, expected",
+    [(False, ["FFFFFF"] * 3), (True, ["00FF00", "FF00FF", "FFFFFF"])],
+    ids=["off-by-default-white", "on-auto-colors"],
+)
+def test_auto_channel_colors_flag(
+    tmp_path: pathlib.Path, auto_channel_colors: bool, expected: List[str]
+) -> None:
+    OmeZarrConverter(
+        source=str(LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"),
+        destination=str(tmp_path),
+        name="colors",
+        scenes=0,
+        auto_channel_colors=auto_channel_colors,
+    ).convert()
+
+    root = zarr.open_group(str(tmp_path / "colors_Image_0.ome.zarr"), mode="r")
+    attrs = root.attrs.asdict()
+    channels = (attrs.get("ome") or attrs)["omero"]["channels"]
+    assert [c["color"].lstrip("#").upper() for c in channels] == expected
 
 
 @pytest.mark.parametrize(
