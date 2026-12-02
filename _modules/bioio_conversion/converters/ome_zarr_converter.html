@@ -236,6 +236,7 @@
         <article role="main" id="furo-main-content">
           <h1>Source code for bioio_conversion.converters.ome_zarr_converter</h1><div class="highlight"><pre>
 <span></span><span class="kn">import</span><span class="w"> </span><span class="nn">itertools</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">multiprocessing</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">concurrent.futures</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProcessPoolExecutor</span>
@@ -247,8 +248,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">psutil</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">bioio</span><span class="w"> </span><span class="kn">import</span> <span class="n">BioImage</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">bioio_base.dimensions</span><span class="w"> </span><span class="kn">import</span> <span class="n">DEFAULT_DIMENSION_ORDER</span><span class="p">,</span> <span class="n">DimensionNames</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">bioio_base.reader</span><span class="w"> </span><span class="kn">import</span> <span class="n">Reader</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">bioio_base.dimensions</span><span class="w"> </span><span class="kn">import</span> <span class="n">DEFAULT_DIMENSION_ORDER</span><span class="p">,</span> <span class="n">DimensionNames</span><span class="p">,</span> <span class="n">Dimensions</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">bioio_ome_zarr.writers</span><span class="w"> </span><span class="kn">import</span> <span class="n">Channel</span><span class="p">,</span> <span class="n">OMEZarrWriter</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">bioio_ome_zarr.writers.ome_zarr_writer</span><span class="w"> </span><span class="kn">import</span> <span class="n">MultiResolutionShapeSpec</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">bioio_ome_zarr.writers.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">multiscale_chunk_size_from_memory_target</span>
@@ -292,6 +292,7 @@
     <span class="n">src_bounds</span><span class="p">:</span> <span class="n">_Bounds</span><span class="p">,</span>
     <span class="n">dest_bounds</span><span class="p">:</span> <span class="n">_Bounds</span><span class="p">,</span>
     <span class="n">channel_order</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">is_mosaic</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""</span>
 <span class="sd">    Read one shard from the source and write it to an already-initialized</span>
@@ -320,10 +321,20 @@
         <span class="c1"># Destination channels [lo, hi) come from the source channels they map to.</span>
         <span class="n">lo</span><span class="p">,</span> <span class="n">hi</span> <span class="o">=</span> <span class="n">src_bounds</span><span class="p">[</span><span class="n">native_order</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="n">DimensionNames</span><span class="o">.</span><span class="n">Channel</span><span class="p">)]</span>
         <span class="n">region_kwargs</span><span class="p">[</span><span class="n">DimensionNames</span><span class="o">.</span><span class="n">Channel</span><span class="p">]</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">channel_order</span><span class="p">[</span><span class="n">lo</span><span class="p">:</span><span class="n">hi</span><span class="p">])</span>
-    <span class="c1"># Read the shard via the reader's get_image_data slicing.</span>
-    <span class="n">shard_data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span>
-        <span class="n">bio</span><span class="o">.</span><span class="n">reader</span><span class="o">.</span><span class="n">get_image_data</span><span class="p">(</span><span class="n">native_order</span><span class="p">,</span> <span class="o">**</span><span class="n">region_kwargs</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">out_dtype</span>
-    <span class="p">)</span>
+    <span class="k">if</span> <span class="n">is_mosaic</span><span class="p">:</span>
+        <span class="c1"># A stitched mosaic has no sub-region read: BioImage.get_image_data</span>
+        <span class="c1"># materializes the whole stitched scene -- per shard. Select from the</span>
+        <span class="c1"># lazy dask array instead so a shard costs only the tiles and planes it</span>
+        <span class="c1"># actually overlaps. Selecting by axis name also covers readers whose</span>
+        <span class="c1"># stitched axes BioImage pads out to TCZYX.</span>
+        <span class="n">shard_data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span>
+            <span class="n">bio</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="n">native_order</span><span class="p">,</span> <span class="o">**</span><span class="n">region_kwargs</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">out_dtype</span>
+        <span class="p">)</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="c1"># Read the shard via the reader's get_image_data slicing.</span>
+        <span class="n">shard_data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span>
+            <span class="n">bio</span><span class="o">.</span><span class="n">reader</span><span class="o">.</span><span class="n">get_image_data</span><span class="p">(</span><span class="n">native_order</span><span class="p">,</span> <span class="o">**</span><span class="n">region_kwargs</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">out_dtype</span>
+        <span class="p">)</span>
 
     <span class="c1"># Attach to the store the parent already initialized and write this shard.</span>
     <span class="n">writer</span> <span class="o">=</span> <span class="n">OMEZarrWriter</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">store_path</span><span class="p">)</span>
@@ -675,6 +686,22 @@
 
         <span class="k">return</span> <span class="p">[</span><span class="n">Channel</span><span class="p">(</span><span class="n">label</span><span class="o">=</span><span class="n">lab</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="s2">"#FFFFFF"</span><span class="p">)</span> <span class="k">for</span> <span class="n">lab</span> <span class="ow">in</span> <span class="n">labels</span><span class="p">]</span>
 
+    <span class="nd">@property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_is_mosaic</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""True when the reader exposes a scene as mosaic tiles to be stitched."""</span>
+        <span class="k">return</span> <span class="n">DimensionNames</span><span class="o">.</span><span class="n">MosaicTile</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span><span class="o">.</span><span class="n">reader</span><span class="o">.</span><span class="n">dims</span><span class="o">.</span><span class="n">order</span>
+
+    <span class="nd">@property</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_native_dims</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Dimensions</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        The dims we convert, taken from the reader: it reports the format's own</span>
+<span class="sd">        axes (CYX, CZYX, TCZYX), while ``BioImage`` pads them out to a full</span>
+<span class="sd">        TCZYX, which would add singleton axes the source does not have. A mosaic</span>
+<span class="sd">        reader is the exception -- there the reader's axes carry an M that only</span>
+<span class="sd">        ``BioImage`` resolves, by stitching the tiles into one scene.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_is_mosaic</span> <span class="k">else</span> <span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span><span class="o">.</span><span class="n">reader</span><span class="p">)</span><span class="o">.</span><span class="n">dims</span>
+
     <span class="k">def</span><span class="w"> </span><span class="nf">_native_axes_and_shape_for_scene</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span> <span class="n">scene_index</span><span class="p">:</span> <span class="nb">int</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Tuple</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">str</span><span class="p">],</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]]:</span>
@@ -683,10 +710,10 @@
 <span class="sd">        axis order &amp; shape. This reflects CYX, CZYX, TCZYX, etc.</span>
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span><span class="o">.</span><span class="n">set_scene</span><span class="p">(</span><span class="n">scene_index</span><span class="p">)</span>
-        <span class="n">r</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span><span class="o">.</span><span class="n">reader</span>
-        <span class="n">order</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">dims</span><span class="o">.</span><span class="n">order</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+        <span class="n">dims</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_native_dims</span>
+        <span class="n">order</span> <span class="o">=</span> <span class="n">dims</span><span class="o">.</span><span class="n">order</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
         <span class="n">axis_names</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">order</span><span class="p">]</span>
-        <span class="n">shape</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">dims</span><span class="p">,</span> <span class="n">ax</span><span class="p">))</span> <span class="k">for</span> <span class="n">ax</span> <span class="ow">in</span> <span class="n">order</span><span class="p">)</span>
+        <span class="n">shape</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">dims</span><span class="p">,</span> <span class="n">ax</span><span class="p">))</span> <span class="k">for</span> <span class="n">ax</span> <span class="ow">in</span> <span class="n">order</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">axis_names</span><span class="p">,</span> <span class="n">shape</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_round_shape</span><span class="p">(</span>
@@ -784,8 +811,12 @@
         <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">scene_indices</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_resolve_channel_order</span><span class="p">(</span><span class="n">idx</span><span class="p">)</span>
 
-        <span class="c1"># A single process pool spans *all* scenes</span>
-        <span class="n">pool</span> <span class="o">=</span> <span class="n">ProcessPoolExecutor</span><span class="p">(</span><span class="n">max_workers</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_workers</span><span class="p">)</span>
+        <span class="c1"># A single process pool spans *all* scenes. Spawn instead of fork, which</span>
+        <span class="c1"># can deadlock on thread state inherited from the parent.</span>
+        <span class="n">pool</span> <span class="o">=</span> <span class="n">ProcessPoolExecutor</span><span class="p">(</span>
+            <span class="n">max_workers</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_workers</span><span class="p">,</span>
+            <span class="n">mp_context</span><span class="o">=</span><span class="n">multiprocessing</span><span class="o">.</span><span class="n">get_context</span><span class="p">(</span><span class="s2">"spawn"</span><span class="p">),</span>
+        <span class="p">)</span>
         <span class="n">futures</span><span class="p">:</span> <span class="n">List</span><span class="p">[</span><span class="n">Any</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="k">try</span><span class="p">:</span>
             <span class="k">for</span> <span class="n">scene_index</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">scene_indices</span><span class="p">:</span>
@@ -834,8 +865,7 @@
         <span class="n">axis_names</span><span class="p">,</span> <span class="n">level0_shape</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_native_axes_and_shape_for_scene</span><span class="p">(</span><span class="n">scene_index</span><span class="p">)</span>
 
         <span class="c1"># (2) Channels</span>
-        <span class="n">r</span> <span class="o">=</span> <span class="n">bio</span><span class="o">.</span><span class="n">reader</span>
-        <span class="n">ccount</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">r</span><span class="o">.</span><span class="n">dims</span><span class="p">,</span> <span class="s2">"C"</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span> <span class="k">if</span> <span class="s2">"c"</span> <span class="ow">in</span> <span class="n">axis_names</span> <span class="k">else</span> <span class="mi">0</span>
+        <span class="n">ccount</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_native_dims</span><span class="p">,</span> <span class="s2">"C"</span><span class="p">,</span> <span class="mi">1</span><span class="p">))</span> <span class="k">if</span> <span class="s2">"c"</span> <span class="ow">in</span> <span class="n">axis_names</span> <span class="k">else</span> <span class="mi">0</span>
         <span class="n">channel_order</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_resolve_channel_order</span><span class="p">(</span><span class="n">scene_index</span><span class="p">)</span>
         <span class="n">channels</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_resolve_channels</span><span class="p">(</span><span class="n">axis_names</span><span class="p">,</span> <span class="n">ccount</span><span class="p">,</span> <span class="n">channel_order</span><span class="p">)</span>
         <span class="n">pps</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_infer_physical_pixel_sizes</span><span class="p">(</span><span class="n">axis_names</span><span class="p">)</span>
@@ -921,8 +951,7 @@
 
         <span class="c1"># (6) Read pixels from the reader in its native axis order</span>
         <span class="n">bio</span><span class="o">.</span><span class="n">set_scene</span><span class="p">(</span><span class="n">scene_index</span><span class="p">)</span>
-        <span class="n">r</span> <span class="o">=</span> <span class="n">bio</span><span class="o">.</span><span class="n">reader</span>
-        <span class="n">native_order</span> <span class="o">=</span> <span class="n">r</span><span class="o">.</span><span class="n">dims</span><span class="o">.</span><span class="n">order</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+        <span class="n">native_order</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_native_dims</span><span class="o">.</span><span class="n">order</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
 
         <span class="c1"># (7) Write — each call covers exactly one shard boundary at every</span>
         <span class="c1"># pyramid level, so shards can be written in any order independently.</span>
@@ -944,12 +973,18 @@
                     <span class="n">src_bounds</span><span class="p">,</span>
                     <span class="n">dest_bounds</span><span class="p">,</span>
                     <span class="n">channel_order</span><span class="p">,</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_is_mosaic</span><span class="p">,</span>
                 <span class="p">)</span>
                 <span class="n">scene_futures</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">pool</span><span class="o">.</span><span class="n">submit</span><span class="p">(</span><span class="n">_write_shard_process</span><span class="p">,</span> <span class="o">*</span><span class="n">task</span><span class="p">))</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="n">t_ax</span> <span class="o">=</span> <span class="n">dims</span><span class="o">.</span><span class="n">index</span><span class="p">(</span><span class="s2">"T"</span><span class="p">)</span> <span class="k">if</span> <span class="s2">"t"</span> <span class="ow">in</span> <span class="n">axis_names</span> <span class="k">else</span> <span class="kc">None</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_write_fallback</span><span class="p">(</span>
-                <span class="n">writer</span><span class="p">,</span> <span class="n">r</span><span class="p">,</span> <span class="n">native_order</span><span class="p">,</span> <span class="n">t_ax</span><span class="p">,</span> <span class="n">level0_shape</span><span class="p">,</span> <span class="n">channel_order</span>
+                <span class="n">writer</span><span class="p">,</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span><span class="p">,</span>
+                <span class="n">native_order</span><span class="p">,</span>
+                <span class="n">t_ax</span><span class="p">,</span>
+                <span class="n">level0_shape</span><span class="p">,</span>
+                <span class="n">channel_order</span><span class="p">,</span>
             <span class="p">)</span>
         <span class="k">return</span> <span class="n">scene_futures</span>
 
@@ -1014,7 +1049,7 @@
     <span class="k">def</span><span class="w"> </span><span class="nf">_write_fallback</span><span class="p">(</span>
         <span class="bp">self</span><span class="p">,</span>
         <span class="n">writer</span><span class="p">:</span> <span class="n">OMEZarrWriter</span><span class="p">,</span>
-        <span class="n">reader</span><span class="p">:</span> <span class="n">Reader</span><span class="p">,</span>
+        <span class="n">bio</span><span class="p">:</span> <span class="n">BioImage</span><span class="p">,</span>
         <span class="n">native_order</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
         <span class="n">t_ax</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span>
         <span class="n">level0_shape</span><span class="p">:</span> <span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
@@ -1055,7 +1090,7 @@
 
             <span class="c1"># get_image_dask_data slices lazily, so .compute() only materializes</span>
             <span class="c1"># this batch — not the whole image.</span>
-            <span class="n">batch</span> <span class="o">=</span> <span class="n">reader</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="n">native_order</span><span class="p">,</span> <span class="o">**</span><span class="n">read_kwargs</span><span class="p">)</span>
+            <span class="n">batch</span> <span class="o">=</span> <span class="n">bio</span><span class="o">.</span><span class="n">get_image_dask_data</span><span class="p">(</span><span class="n">native_order</span><span class="p">,</span> <span class="o">**</span><span class="n">read_kwargs</span><span class="p">)</span>
             <span class="n">writer</span><span class="o">.</span><span class="n">write_region</span><span class="p">(</span><span class="n">batch</span><span class="o">.</span><span class="n">compute</span><span class="p">(),</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">dest_slices</span><span class="p">))</span></div>
 
 </pre></div>
