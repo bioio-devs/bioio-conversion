@@ -3,7 +3,7 @@ import re
 import warnings
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 import fsspec
 import numcodecs
@@ -55,6 +55,7 @@ def _write_shard_process(
     src_bounds: _Bounds,
     dest_bounds: _Bounds,
     channel_order: Optional[Tuple[int, ...]] = None,
+    downsample_filter: Literal["nearest", "linear"] = "nearest",
 ) -> None:
     """
     Read one shard from the source and write it to an already-initialized
@@ -89,7 +90,7 @@ def _write_shard_process(
     )
 
     # Attach to the store the parent already initialized and write this shard.
-    writer = OMEZarrWriter.open(store_path)
+    writer = OMEZarrWriter.open(store_path, downsample_filter=downsample_filter)
     writer.write_region(shard_data, dest_region)
 
 
@@ -124,6 +125,7 @@ class OmeZarrConverter:
         physical_pixel_size: Optional[List[float]] = None,
         num_levels: Optional[int] = None,
         downsample_z: bool = False,
+        downsample_filter: Literal["nearest", "linear"] = "nearest",
         memory_target: Optional[int] = None,
         start_t_src: Optional[int] = None,
         start_t_dest: Optional[int] = None,
@@ -214,6 +216,10 @@ class OmeZarrConverter:
         downsample_z : bool, default = False
             Also halve Z at each level when building the ``num_levels`` pyramid.
             Ignored if ``level_shapes`` is provided.
+        downsample_filter : Literal["nearest", "linear"], default = "nearest"
+            Filter used to downsample lower pyramid levels. Do not use
+            ``"linear"`` for segmentations or label images, since interpolation
+            creates label values that are not in the data.
         memory_target : Optional[int]
             Chunk budget in bytes.  For ``zarr_format=3`` this is passed as
             ``chunk_limit_bytes`` to the auto-chunk/shard layout; for other
@@ -288,6 +294,7 @@ class OmeZarrConverter:
         # Helpers
         self._helper_num_levels = num_levels
         self._helper_downsample_z = downsample_z
+        self._downsample_filter = downsample_filter
 
         # Chunk suggestion
         self._helper_memory_target_bytes = (
@@ -667,6 +674,7 @@ class OmeZarrConverter:
                     "axes_units": self._infer_axes_units(axis_names),
                     "physical_pixel_size": pps,
                     "attributes": bioio_attrs,
+                    "downsample_filter": self._downsample_filter,
                 }.items()
                 if v is not None
             },
@@ -699,6 +707,7 @@ class OmeZarrConverter:
                     src_bounds,
                     dest_bounds,
                     channel_order,
+                    self._downsample_filter,
                 )
                 scene_futures.append(pool.submit(_write_shard_process, *task))
         else:
