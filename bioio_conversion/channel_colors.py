@@ -39,10 +39,10 @@ def get_channel_colors(image: BioImage) -> List[str]:
     Return one hex color (no leading '#') per channel of the current scene.
 
     Brightfield channels are white. The remaining channels are colored by count:
-    1 -> green; 2 -> green, magenta; 3 -> cyan, yellow, magenta. With three or
-    more channels, colors are assigned by ascending laser (excitation)
-    wavelength when every channel has one, otherwise in channel order. More
-    than three channels cycle through cyan, yellow, magenta.
+    1 -> green; 2 -> green, magenta; 3 -> cyan, yellow, magenta. Colors are
+    assigned by ascending laser (excitation) wavelength when every
+    non-brightfield channel has one, otherwise in channel order. More than three
+    channels cycle through cyan, yellow, magenta.
     """
     names = image.channel_names
     ome_channels = [None] * len(names)

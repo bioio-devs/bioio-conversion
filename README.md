@@ -142,8 +142,8 @@ By default, channels derived from the source are all white. Pass
 `auto_channel_colors=True` to assign display colors instead (ignored when
 `channels` is given): brightfield channels are white, and the remaining
 channels get green (1), green/magenta (2), or cyan/yellow/magenta (3 or more,
-cycling). With three or more channels, colors follow ascending laser wavelength
-when every channel has one, otherwise channel order.
+cycling). Colors follow ascending laser wavelength when every non-brightfield
+channel has one, otherwise channel order.
 
 ```python
 conv = OmeZarrConverter(
