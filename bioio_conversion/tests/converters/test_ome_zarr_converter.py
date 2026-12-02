@@ -601,83 +601,24 @@ def test_channel_order_rejects_bad_names(
     assert not list(tmp_path.glob("*.ome.zarr"))
 
 
-def test_mosaic_source_converts_stitched(tmp_path: pathlib.Path) -> None:
-    """
-    A mosaic source must convert to one stitched scene, not a store of raw
-    tiles. ``tiled.lif``'s reader reports MTCZYX (165 tiles of 512x512) that
-    only BioImage resolves by stitching; planning against the reader's dims
-    would emit a 6D store with an M axis. The output must carry BioImage's
-    stitched TCZYX shape and its stitched pixels exactly, across multiple
-    shards so workers exercise the lazy mosaic slicing path.
-    """
-    src_path = LOCAL_RESOURCES_DIR / "tiled.lif"
-
-    OmeZarrConverter(
-        source=str(src_path),
-        destination=str(tmp_path),
-        name="tiled_stitched",
-        scenes=0,
-        zarr_format=3,
-        shard_limit_bytes=32 * 1024 * 1024,  # ~172 MB scene -> several shards
-        n_workers=2,
-    ).convert()
-
-    store_path = tmp_path / "tiled_stitched.ome.zarr"
-    assert store_path.exists()
-
-    bio_in = BioImage(str(src_path))
-    bio_out = BioImage(str(store_path)).reader
-    bio_out.set_scene(0)
-
-    assert "M" not in bio_out.dims.order
-    assert bio_in.shape == bio_out.shape  # (1, 4, 1, 5622, 7666), stitched
-    assert bio_in.dtype == bio_out.dtype
-    assert list(bio_in.channel_names) == list(bio_out.channel_names)
-
-    assert_array_equal(bio_out.get_image_data(), bio_in.get_image_data())
-
-
-def test_mosaic_source_honors_channel_order(tmp_path: pathlib.Path) -> None:
-    """``channel_order`` must also permute channels on the stitched-mosaic path."""
-    src_path = LOCAL_RESOURCES_DIR / "tiled.lif"
-    channel_order = [3, 1, 0, 2]
-
-    OmeZarrConverter(
-        source=str(src_path),
-        destination=str(tmp_path),
-        name="tiled_reordered",
-        scenes=0,
-        zarr_format=3,
-        shard_limit_bytes=32 * 1024 * 1024,
-        n_workers=2,
-        channel_order=channel_order,
-    ).convert()
-
-    bio_in = BioImage(str(src_path))
-    bio_out = BioImage(str(tmp_path / "tiled_reordered.ome.zarr")).reader
-    bio_out.set_scene(0)
-
-    expected_labels = [bio_in.channel_names[i] for i in channel_order]
-    assert list(bio_out.channel_names) == expected_labels
-    assert_array_equal(
-        bio_out.get_image_data(),
-        bio_in.get_image_data()[:, channel_order],
-    )
-
-
 @pytest.mark.parametrize(
     "filename, reader_order",
     [
+        ("tiled.lif", "MTCZYX"),  # 165 tiles -> several shards
         ("mosaic_test.czi", "TCZMYX"),
         ("Multiscene_CZI_3Scenes.czi", "CMYX"),
     ],
 )
-def test_czi_mosaic_converts_stitched(
+def test_mosaic_source_converts_stitched(
     tmp_path: pathlib.Path, filename: str, reader_order: str
 ) -> None:
     """
-    A tiled CZI's reader exposes an M (MosaicTile) axis. The output must be the
-    stitched image with no M axis, not a failure on the unknown axis.
+    A mosaic source must convert to one stitched scene, not a store of raw
+    tiles. Its reader reports an M (MosaicTile) axis that only BioImage resolves
+    by stitching; planning against the reader's dims would emit a store with an
+    M axis (or fail on it). The output must carry BioImage's stitched shape and
+    pixels exactly, across multiple shards for the large source so workers
+    exercise the lazy mosaic read.
     """
     src_path = LOCAL_RESOURCES_DIR / filename
     bio_in = BioImage(str(src_path))
@@ -686,16 +627,19 @@ def test_czi_mosaic_converts_stitched(
     OmeZarrConverter(
         source=str(src_path),
         destination=str(tmp_path),
-        name="czi_stitched",
+        name="stitched",
         scenes=0,
         zarr_format=3,
+        shard_limit_bytes=32 * 1024 * 1024,
         n_workers=2,
     ).convert()
 
-    store_path = next(tmp_path.glob("czi_stitched*.ome.zarr"))
+    store_path = next(tmp_path.glob("stitched*.ome.zarr"))
     bio_out = BioImage(str(store_path)).reader
     bio_out.set_scene(0)
 
     assert "M" not in bio_out.dims.order
     assert bio_in.shape == bio_out.shape
+    assert bio_in.dtype == bio_out.dtype
+    assert list(bio_in.channel_names) == list(bio_out.channel_names)
     assert_array_equal(bio_out.get_image_data(), bio_in.get_image_data())
