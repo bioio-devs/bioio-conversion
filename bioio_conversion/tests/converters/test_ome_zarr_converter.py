@@ -612,14 +612,6 @@ def test_channel_order_rejects_bad_names(
 def test_mosaic_source_converts_stitched(
     tmp_path: pathlib.Path, filename: str, reader_order: str
 ) -> None:
-    """
-    A mosaic source must convert to one stitched scene, not a store of raw
-    tiles. Its reader reports an M (MosaicTile) axis that only BioImage resolves
-    by stitching; planning against the reader's dims would emit a store with an
-    M axis (or fail on it). The output must carry BioImage's stitched shape and
-    pixels exactly, across multiple shards for the large source so workers
-    exercise the lazy mosaic read.
-    """
     src_path = LOCAL_RESOURCES_DIR / filename
     bio_in = BioImage(str(src_path))
     assert bio_in.reader.dims.order == reader_order
