@@ -1,4 +1,5 @@
 import itertools
+import multiprocessing
 import re
 import warnings
 from concurrent.futures import ProcessPoolExecutor
@@ -567,8 +568,13 @@ class OmeZarrConverter:
         for idx in self.scene_indices:
             self._resolve_channel_order(idx)
 
-        # A single process pool spans *all* scenes
-        pool = ProcessPoolExecutor(max_workers=self._n_workers)
+        # A single process pool spans *all* scenes. Workers are spawned, not
+        # forked: a fork inherits the parent's thread state (e.g. from an earlier
+        # zarr v2 write) and can deadlock.
+        pool = ProcessPoolExecutor(
+            max_workers=self._n_workers,
+            mp_context=multiprocessing.get_context("spawn"),
+        )
         futures: List[Any] = []
         try:
             for scene_index in self.scene_indices:
