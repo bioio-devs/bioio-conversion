@@ -4,6 +4,7 @@ from typing import (
     Callable,
     Dict,
     List,
+    Literal,
     Optional,
     Sequence,
     Tuple,
@@ -39,6 +40,7 @@ class OmeZarrInitOptions(TypedDict, total=False):
     level_shapes: MultiResolutionShapeSpec
     num_levels: int
     downsample_z: bool
+    downsample_filter: Literal["nearest", "linear"]
 
     # chunking / sharding
     chunk_shape: MultiResolutionShapeSpec
@@ -610,6 +612,16 @@ def ome_zarr_options(
                 ),
             ),
             click.option(
+                "--downsample-filter",
+                type=click.Choice(["nearest", "linear"], case_sensitive=False),
+                default=None,
+                help=(
+                    "Filter used to downsample pyramid levels. 'nearest' is "
+                    "the default. Do not use 'linear' for segmentations or "
+                    "label images."
+                ),
+            ),
+            click.option(
                 "--level-shapes",
                 type=IntTupleListType(),
                 default=None,
@@ -748,6 +760,9 @@ def build_ome_zarr_init_opts(**kwargs: Any) -> OmeZarrInitOptions:
         init_opts["num_levels"] = num_levels
         if downsample_z:
             init_opts["downsample_z"] = True
+
+    if kwargs.get("downsample_filter") is not None:
+        init_opts["downsample_filter"] = kwargs["downsample_filter"].lower()
 
     # Chunk/shard: normalize per-level vs single tuple
     if kwargs.get("chunk_shape_per_level"):

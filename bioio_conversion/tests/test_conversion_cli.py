@@ -134,6 +134,51 @@ def _provenance_block(store: pathlib.Path) -> dict:
         return json.load(fh)["attributes"][PROVENANCE_ATTR_KEY]
 
 
+def test_cli_downsample_filter_rejects_unknown_value(tmp_path: pathlib.Path) -> None:
+    # Arrange
+    runner = CliRunner()
+    tiff = LOCAL_RESOURCES_DIR / "s_1_t_1_c_1_z_1.ome.tiff"
+
+    # Act
+    result = runner.invoke(
+        main,
+        [str(tiff), "-d", str(tmp_path), "--downsample-filter", "bilinear"],
+    )
+
+    # Assert
+    assert result.exit_code != 0
+    assert "--downsample-filter" in result.output
+
+
+def test_cli_downsample_filter_linear(tmp_path: pathlib.Path) -> None:
+    # Arrange
+    runner = CliRunner()
+    tiff = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+
+    # Act
+    result = runner.invoke(
+        main,
+        [
+            str(tiff),
+            "-d",
+            str(tmp_path),
+            "-n",
+            "lin",
+            "-s",
+            "0",
+            "--num-levels",
+            "2",
+            "--downsample-filter",
+            "linear",
+        ],
+    )
+
+    # Assert
+    assert result.exit_code == 0, result.output
+    reader = BioImage(str(tmp_path / "lin_Image_0.ome.zarr")).reader
+    assert len(reader.resolution_levels) == 2
+
+
 def test_cli_include_provenance(tmp_path: pathlib.Path) -> None:
     """--include-provenance writes the provenance block and its sidecars."""
     # Arrange
