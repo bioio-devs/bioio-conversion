@@ -85,12 +85,12 @@ def _write_shard_process(
         region_kwargs[DimensionNames.Channel] = list(channel_order[lo:hi])
     if DimensionNames.MosaicTile in bio.reader.dims.order:
         # A stitched mosaic has no sub-region read: BioImage.get_image_data
-        # falls through to reshape_data(self.data, ...), which materializes the
-        # whole stitched scene -- per shard. Slice the lazy mosaic instead so a
-        # shard costs only the tiles and planes it actually overlaps.
-        mosaic_region = tuple(region_kwargs[ax] for ax in native_order)
+        # materializes the whole stitched scene -- per shard. Select from the
+        # lazy dask array instead so a shard costs only the tiles and planes it
+        # actually overlaps. Selecting by axis name also covers readers whose
+        # stitched axes BioImage pads out to TCZYX.
         shard_data = np.asarray(
-            bio.reader.mosaic_xarray_dask_data.data[mosaic_region], dtype=out_dtype
+            bio.get_image_dask_data(native_order, **region_kwargs), dtype=out_dtype
         )
     else:
         # Read the shard via the reader's get_image_data slicing.

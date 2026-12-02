@@ -663,3 +663,39 @@ def test_mosaic_source_honors_channel_order(tmp_path: pathlib.Path) -> None:
         bio_out.get_image_data(),
         bio_in.get_image_data()[:, channel_order],
     )
+
+
+@pytest.mark.parametrize(
+    "filename, reader_order",
+    [
+        ("mosaic_test.czi", "TCZMYX"),
+        ("Multiscene_CZI_3Scenes.czi", "CMYX"),
+    ],
+)
+def test_czi_mosaic_converts_stitched(
+    tmp_path: pathlib.Path, filename: str, reader_order: str
+) -> None:
+    """
+    A tiled CZI's reader exposes an M (MosaicTile) axis. The output must be the
+    stitched image with no M axis, not a failure on the unknown axis.
+    """
+    src_path = LOCAL_RESOURCES_DIR / filename
+    bio_in = BioImage(str(src_path))
+    assert bio_in.reader.dims.order == reader_order
+
+    OmeZarrConverter(
+        source=str(src_path),
+        destination=str(tmp_path),
+        name="czi_stitched",
+        scenes=0,
+        zarr_format=3,
+        n_workers=2,
+    ).convert()
+
+    store_path = next(tmp_path.glob("czi_stitched*.ome.zarr"))
+    bio_out = BioImage(str(store_path)).reader
+    bio_out.set_scene(0)
+
+    assert "M" not in bio_out.dims.order
+    assert bio_in.shape == bio_out.shape
+    assert_array_equal(bio_out.get_image_data(), bio_in.get_image_data())
