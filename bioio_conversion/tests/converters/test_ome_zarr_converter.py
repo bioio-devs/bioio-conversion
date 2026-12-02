@@ -69,11 +69,12 @@ def test_file_to_zarr_multi_scene(
     conv.convert()
 
     # Assert
+    source_is_multi_scene = len(bio_probe.scenes) > 1
     for idx in expected_scenes:
         scene_name = bio_probe.scenes[idx]
         out_name = (
             f"{base}_converted_{scene_name}"
-            if len(expected_scenes) > 1
+            if source_is_multi_scene
             else f"{base}_converted"
         )
         safe_name = re.sub(r'[<>:"/\\|?*]', "_", out_name)
@@ -93,14 +94,15 @@ def test_file_to_zarr_multi_scene(
 
 
 @pytest.mark.parametrize(
-    "filename, num_levels, downsample_z, expected_shapes",
+    "filename, num_levels, downsample_z, expected_shapes, expected_zarr_name",
     [
-        # TIFF (TCZYX)
+        # TIFF (TCZYX) — s_3 is multi-scene; scene 0 = "Image:0" → "Image_0"
         (
             "s_3_t_1_c_3_z_5.ome.tiff",
             1,
             False,
             [(1, 3, 5, 325, 475)],  # L0 only
+            "resolution_test_Image_0.ome.zarr",
         ),
         (
             "s_3_t_1_c_3_z_5.ome.tiff",
@@ -111,6 +113,7 @@ def test_file_to_zarr_multi_scene(
                 (1, 3, 5, 162, 238),
                 (1, 3, 5, 81, 119),
             ],
+            "resolution_test_Image_0.ome.zarr",
         ),
         (
             "s_3_t_1_c_3_z_5.ome.tiff",
@@ -121,6 +124,7 @@ def test_file_to_zarr_multi_scene(
                 (1, 3, 2, 162, 238),
                 (1, 3, 1, 81, 119),
             ],
+            "resolution_test_Image_0.ome.zarr",
         ),
         (
             "s_1_t_1_c_1_z_1.ome.tiff",
@@ -131,8 +135,9 @@ def test_file_to_zarr_multi_scene(
                 (1, 1, 1, 162, 238),
                 (1, 1, 1, 81, 119),
             ],
+            "resolution_test.ome.zarr",
         ),
-        # CZI (CYX)
+        # CZI (CYX) — s_1 is single-scene
         (
             "s_1_t_1_c_1_z_1.czi",
             3,
@@ -142,8 +147,9 @@ def test_file_to_zarr_multi_scene(
                 (1, 162, 238),
                 (1, 81, 119),
             ],
+            "resolution_test.ome.zarr",
         ),
-        # CZI (CZYX)
+        # CZI (CZYX) — s_3 is multi-scene; scene 0 = "P2"
         (
             "s_3_t_1_c_3_z_5.czi",
             2,
@@ -152,6 +158,7 @@ def test_file_to_zarr_multi_scene(
                 (3, 5, 325, 475),
                 (3, 2, 162, 238),
             ],
+            "resolution_test_P2.ome.zarr",
         ),
     ],
     ids=[
@@ -169,6 +176,7 @@ def test_zarr_resolution_levels(
     num_levels: int,
     downsample_z: bool,
     expected_shapes: List[Tuple[int, ...]],
+    expected_zarr_name: str,
 ) -> None:
     # Arrange
     src_path = LOCAL_RESOURCES_DIR / filename
@@ -188,7 +196,7 @@ def test_zarr_resolution_levels(
     conv.convert()
 
     # Assert
-    reader = BioImage(out_dir / f"{zarr_name}.ome.zarr").reader
+    reader = BioImage(str(out_dir / expected_zarr_name)).reader
     exp_levels = tuple(range(len(expected_shapes)))
     assert tuple(reader.resolution_levels) == exp_levels
 
@@ -197,8 +205,9 @@ def test_zarr_resolution_levels(
 
 
 @pytest.mark.parametrize(
-    "filename, explicit_shapes",
+    "filename, explicit_shapes, expected_zarr_name",
     [
+        # s_3 is multi-scene; scene 0 = "Image:0" → "Image_0"
         (
             "s_3_t_1_c_3_z_5.ome.tiff",
             [
@@ -206,6 +215,7 @@ def test_zarr_resolution_levels(
                 (1, 3, 2, 162, 238),
                 (1, 3, 1, 81, 119),
             ],
+            "explicit_shapes_Image_0.ome.zarr",
         ),
         (
             "s_1_t_1_c_1_z_1.ome.tiff",
@@ -214,6 +224,7 @@ def test_zarr_resolution_levels(
                 (1, 1, 1, 162, 238),
                 (1, 1, 1, 81, 119),
             ],
+            "explicit_shapes.ome.zarr",
         ),
         (
             "s_1_t_1_c_1_z_1.czi",
@@ -222,7 +233,9 @@ def test_zarr_resolution_levels(
                 (1, 162, 238),
                 (1, 81, 119),
             ],
+            "explicit_shapes.ome.zarr",
         ),
+        # s_3 czi is multi-scene; scene 0 = "P2"
         (
             "s_3_t_1_c_3_z_5.czi",
             [
@@ -230,6 +243,7 @@ def test_zarr_resolution_levels(
                 (3, 2, 162, 238),
                 (3, 1, 81, 119),
             ],
+            "explicit_shapes_P2.ome.zarr",
         ),
     ],
     ids=[
@@ -243,6 +257,7 @@ def test_zarr_explicit_level_shapes(
     tmp_path: pathlib.Path,
     filename: str,
     explicit_shapes: List[Tuple[int, ...]],
+    expected_zarr_name: str,
 ) -> None:
     # Arrange
     src_path = LOCAL_RESOURCES_DIR / filename
@@ -261,7 +276,7 @@ def test_zarr_explicit_level_shapes(
     conv.convert()
 
     # Assert
-    reader = BioImage(out_dir / f"{zarr_name}.ome.zarr").reader
+    reader = BioImage(str(out_dir / expected_zarr_name)).reader
     assert tuple(reader.resolution_levels) == tuple(range(len(explicit_shapes)))
     actual_shapes = [
         tuple(reader.resolution_level_dims[i]) for i in range(len(explicit_shapes))
@@ -275,14 +290,18 @@ def test_zarr_explicit_level_shapes(
 
 
 @pytest.mark.parametrize(
-    "filename",
-    ["s_3_t_1_c_3_z_5.czi", "s_3_t_1_c_3_z_5.ome.tiff"],
+    "filename, expected_zarr_name",
+    [
+        ("s_3_t_1_c_3_z_5.czi", "region_correct_P2.ome.zarr"),
+        ("s_3_t_1_c_3_z_5.ome.tiff", "region_correct_Image_0.ome.zarr"),
+    ],
     ids=["czi", "tiff"],
 )
 @pytest.mark.parametrize("n_workers", [1, 2], ids=["1proc", "2proc"])
 def test_conversion_pixel_correctness(
     tmp_path: pathlib.Path,
     filename: str,
+    expected_zarr_name: str,
     n_workers: int,
 ) -> None:
     """
@@ -303,7 +322,7 @@ def test_conversion_pixel_correctness(
         n_workers=n_workers,
     ).convert()
 
-    store_path = tmp_path / "region_correct.ome.zarr"
+    store_path = tmp_path / expected_zarr_name
     assert store_path.exists()
 
     bio_in = BioImage(str(src_path)).reader
@@ -364,7 +383,7 @@ def test_multiprocess_matches_singleprocess(tmp_path: pathlib.Path) -> None:
             shard_limit_bytes=_TEST_SHARD_LIMIT,
             n_workers=n_workers,
         ).convert()
-        return str(tmp_path / f"{name}.ome.zarr")
+        return str(tmp_path / f"{name}_P2.ome.zarr")
 
     serial = zarr.open_group(_convert("serial", 1), mode="r")
     parallel = zarr.open_group(_convert("parallel", 2), mode="r")
@@ -377,6 +396,209 @@ def test_multiprocess_matches_singleprocess(tmp_path: pathlib.Path) -> None:
             parallel[str(lvl)][...],
             err_msg=f"Level {lvl}: parallel differs from serial",
         )
+
+
+# ---------------------------------------------------------------------------
+# Channel order
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "filename, channel_order, expected_zarr_name",
+    [
+        # TIFF TCZYX, C=3, multi-scene (scene 0 = "Image:0")
+        ("s_3_t_1_c_3_z_5.ome.tiff", [2, 0, 1], "reordered_Image_0.ome.zarr"),
+        # CZI CZYX, C=3, multi-scene (scene 0 = "P2")
+        ("s_3_t_1_c_3_z_5.czi", [1, 2, 0], "reordered_P2.ome.zarr"),
+        # ND2 TZCYX, C=4, multi-scene (scene 0 = "point name 1")
+        (
+            "ND2_dims_p2z5t3-2c4y32x32.nd2",
+            [3, 1, 0, 2],
+            "reordered_point name 1.ome.zarr",
+        ),
+    ],
+    ids=["tiff-tczyx", "czi-czyx", "nd2-tzcyx"],
+)
+@pytest.mark.parametrize(
+    "path_kwargs",
+    [
+        # v3 auto-layout: shards dispatched to worker processes
+        dict(zarr_format=3, shard_limit_bytes=_TEST_SHARD_LIMIT, n_workers=2),
+        # v2: single-threaded fallback write, batched along T
+        dict(zarr_format=2, tbatch=1),
+    ],
+    ids=["auto-layout", "fallback"],
+)
+def test_channel_order_permutes_pixels_and_labels(
+    tmp_path: pathlib.Path,
+    filename: str,
+    channel_order: List[int],
+    expected_zarr_name: str,
+    path_kwargs: dict,
+) -> None:
+    """
+    ``channel_order`` lists source channel indices in output order. Output
+    channel ``i`` must hold source channel ``channel_order[i]``'s pixels and
+    carry its label, on both the parallel shard path and the fallback path.
+    """
+    src_path = LOCAL_RESOURCES_DIR / filename
+
+    OmeZarrConverter(
+        source=str(src_path),
+        destination=str(tmp_path),
+        name="reordered",
+        scenes=0,
+        channel_order=channel_order,
+        **path_kwargs,
+    ).convert()
+
+    bio_in = BioImage(str(src_path)).reader
+    bio_in.set_scene(0)
+    bio_out = BioImage(str(tmp_path / expected_zarr_name)).reader
+    bio_out.set_scene(0)
+
+    assert bio_out.shape == bio_in.shape
+    assert bio_out.channel_names == [bio_in.channel_names[i] for i in channel_order]
+
+    expected = bio_in.get_image_data("TCZYX", C=list(channel_order))
+    assert_array_equal(bio_out.get_image_data("TCZYX"), expected)
+
+
+def test_channel_order_keeps_explicit_channels_as_given(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Explicit ``channels`` describe the output, so they are not re-permuted."""
+    from bioio_ome_zarr.writers import Channel
+
+    src_path = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+    labels = ["first", "second", "third"]
+
+    OmeZarrConverter(
+        source=str(src_path),
+        destination=str(tmp_path),
+        name="explicit",
+        scenes=0,
+        channel_order=[2, 0, 1],
+        channels=[Channel(label=lab, color="#FFFFFF") for lab in labels],
+    ).convert()
+
+    bio_out = BioImage(str(tmp_path / "explicit_Image_0.ome.zarr")).reader
+    assert bio_out.channel_names == labels
+
+
+@pytest.mark.parametrize(
+    "channel_order, match",
+    [
+        ([0, 1], "permutation of all 3"),  # too short
+        ([0, 1, 2, 3], "permutation of all 3"),  # too long
+        ([0, 1, 5], "permutation of all 3"),  # out of range
+        ([0, 0, 1], "permutation of all 3"),  # duplicate
+        ([0, -1, 2], "permutation of all 3"),  # negative
+        ([], "permutation of all 3"),  # empty
+    ],
+    ids=["short", "long", "out-of-range", "duplicate", "negative", "empty"],
+)
+def test_channel_order_rejects_non_permutations(
+    tmp_path: pathlib.Path, channel_order: List[int], match: str
+) -> None:
+    """A bad order raises ``ValueError`` and creates no store."""
+    src_path = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+
+    with pytest.raises(ValueError, match=match):
+        OmeZarrConverter(
+            source=str(src_path),
+            destination=str(tmp_path),
+            name="bad_order",
+            scenes=0,
+            channel_order=channel_order,
+        ).convert()
+
+    assert not list(tmp_path.glob("*.ome.zarr"))
+
+
+@pytest.mark.parametrize(
+    "filename, channel_order, expected_indices, expected_zarr_name",
+    [
+        # all names
+        (
+            "s_3_t_1_c_3_z_5.ome.tiff",
+            ["Bright", "EGFP", "TaRFP"],
+            [2, 0, 1],
+            "by_name_Image_0.ome.zarr",
+        ),
+        # names and indices mixed
+        (
+            "s_3_t_1_c_3_z_5.czi",
+            ["TaRFP", 2, "EGFP"],
+            [1, 2, 0],
+            "by_name_P2.ome.zarr",
+        ),
+        # names containing spaces and punctuation
+        (
+            "ND2_dims_p2z5t3-2c4y32x32.nd2",
+            ["Brightfield", "Widefield Far-Red", "Widefield Green", "Widefield Red"],
+            [3, 2, 0, 1],
+            "by_name_point name 1.ome.zarr",
+        ),
+    ],
+    ids=["tiff-names", "czi-mixed", "nd2-names"],
+)
+def test_channel_order_accepts_channel_names(
+    tmp_path: pathlib.Path,
+    filename: str,
+    channel_order: List[Union[int, str]],
+    expected_indices: List[int],
+    expected_zarr_name: str,
+) -> None:
+    """Entries may be channel names, resolved against the reader's names."""
+    src_path = LOCAL_RESOURCES_DIR / filename
+
+    OmeZarrConverter(
+        source=str(src_path),
+        destination=str(tmp_path),
+        name="by_name",
+        scenes=0,
+        channel_order=channel_order,
+    ).convert()
+
+    bio_in = BioImage(str(src_path)).reader
+    bio_in.set_scene(0)
+    bio_out = BioImage(str(tmp_path / expected_zarr_name)).reader
+
+    assert bio_out.channel_names == [bio_in.channel_names[i] for i in expected_indices]
+    assert_array_equal(
+        bio_out.get_image_data("TCZYX"),
+        bio_in.get_image_data("TCZYX", C=expected_indices),
+    )
+
+
+@pytest.mark.parametrize(
+    "channel_order, match",
+    [
+        (
+            ["Bright", "EGFP", "GFP"],
+            "names must be among \\['EGFP', 'TaRFP', 'Bright'\\]",
+        ),
+        (["Bright", "EGFP", 0], "permutation of all 3"),  # EGFP is 0: a repeat
+        (["Bright", "EGFP"], "permutation of all 3"),
+    ],
+    ids=["unknown-name", "name-index-collision", "short"],
+)
+def test_channel_order_rejects_bad_names(
+    tmp_path: pathlib.Path, channel_order: List[Union[int, str]], match: str
+) -> None:
+    src_path = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+
+    with pytest.raises(ValueError, match=match):
+        OmeZarrConverter(
+            source=str(src_path),
+            destination=str(tmp_path),
+            name="bad_names",
+            scenes=0,
+            channel_order=channel_order,
+        ).convert()
+
+    assert not list(tmp_path.glob("*.ome.zarr"))
 
 
 def test_mosaic_source_converts_stitched(tmp_path: pathlib.Path) -> None:
@@ -413,3 +635,31 @@ def test_mosaic_source_converts_stitched(tmp_path: pathlib.Path) -> None:
     assert list(bio_in.channel_names) == list(bio_out.channel_names)
 
     assert_array_equal(bio_out.get_image_data(), bio_in.get_image_data())
+
+
+def test_mosaic_source_honors_channel_order(tmp_path: pathlib.Path) -> None:
+    """``channel_order`` must also permute channels on the stitched-mosaic path."""
+    src_path = LOCAL_RESOURCES_DIR / "tiled.lif"
+    channel_order = [3, 1, 0, 2]
+
+    OmeZarrConverter(
+        source=str(src_path),
+        destination=str(tmp_path),
+        name="tiled_reordered",
+        scenes=0,
+        zarr_format=3,
+        shard_limit_bytes=32 * 1024 * 1024,
+        n_workers=2,
+        channel_order=channel_order,
+    ).convert()
+
+    bio_in = BioImage(str(src_path))
+    bio_out = BioImage(str(tmp_path / "tiled_reordered.ome.zarr")).reader
+    bio_out.set_scene(0)
+
+    expected_labels = [bio_in.channel_names[i] for i in channel_order]
+    assert list(bio_out.channel_names) == expected_labels
+    assert_array_equal(
+        bio_out.get_image_data(),
+        bio_in.get_image_data()[:, channel_order],
+    )

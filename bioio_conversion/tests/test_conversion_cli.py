@@ -19,20 +19,18 @@ from .conftest import LOCAL_RESOURCES_DIR
 
 
 @pytest.mark.parametrize(
-    "filename, scene_index",
+    "filename, scene_index, expected_zarr_name",
     [
-        ("s_1_t_1_c_1_z_1.ome.tiff", 0),
-        ("s_3_t_1_c_3_z_5.ome.tiff", 2),
+        ("s_1_t_1_c_1_z_1.ome.tiff", 0, "s_1_t_1_c_1_z_1.ome.zarr"),
+        ("s_3_t_1_c_3_z_5.ome.tiff", 2, "s_3_t_1_c_3_z_5_Image_2.ome.zarr"),
     ],
 )
 def test_cli_file_to_zarr(
-    tmp_path: pathlib.Path, filename: str, scene_index: int
+    tmp_path: pathlib.Path, filename: str, scene_index: int, expected_zarr_name: str
 ) -> None:
     # Arrange
     runner = CliRunner()
     tiff = LOCAL_RESOURCES_DIR / filename
-    base = tiff.stem
-    out_name = f"{base}_converted"
 
     # Act
     result = runner.invoke(
@@ -41,8 +39,6 @@ def test_cli_file_to_zarr(
             str(tiff),
             "-d",
             str(tmp_path),
-            "-n",
-            out_name,
             "-s",
             str(scene_index),
         ],
@@ -50,7 +46,7 @@ def test_cli_file_to_zarr(
 
     # Assert
     assert result.exit_code == 0, result.output
-    zarr_path = tmp_path / f"{out_name}.ome.zarr"
+    zarr_path = tmp_path / expected_zarr_name
     assert zarr_path.exists()
 
     bio_in = BioImage(str(tiff))
@@ -122,7 +118,7 @@ def test_cli_zarr_resolution_levels(
     # Assert
     assert result.exit_code == 0, result.output
 
-    bio = BioImage(str(out_dir / f"{zarr_name}.ome.zarr"))
+    bio = BioImage(str(out_dir / "resolution_test_Image_0.ome.zarr"))
     bio.set_scene(0)
 
     assert tuple(bio.resolution_levels) == expected_levels
@@ -186,7 +182,7 @@ def test_cli_provenance_reader_kwargs(tmp_path: pathlib.Path) -> None:
 
     # Assert
     assert result.exit_code == 0, result.output
-    store = tmp_path / "plate.ome.zarr"
+    store = tmp_path / "plate_point name 1.ome.zarr"
     with open(store / _provenance_block(store)[STANDARD_METADATA_KEY]) as fh:
         sm = json.load(fh)
 
@@ -217,3 +213,113 @@ def test_cli_provenance_reader_kwargs_requires_flag(tmp_path: pathlib.Path) -> N
     # Assert
     assert result.exit_code != 0
     assert "requires --include-provenance" in result.output
+
+
+def test_cli_channel_order(tmp_path: pathlib.Path) -> None:
+    """--channel-order permutes both the written pixels and the channel labels."""
+    # Arrange
+    runner = CliRunner()
+    tiff = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+    order = [2, 0, 1]
+
+    # Act
+    result = runner.invoke(
+        main,
+        [
+            str(tiff),
+            "-d",
+            str(tmp_path),
+            "-n",
+            "reordered",
+            "-s",
+            "0",
+            "--channel-order",
+            ",".join(str(c) for c in order),
+        ],
+    )
+
+    # Assert
+    assert result.exit_code == 0, result.output
+    bio_in = BioImage(str(tiff))
+    bio_in.set_scene(0)
+    bio_out = BioImage(str(tmp_path / "reordered_Image_0.ome.zarr"))
+
+    assert bio_out.channel_names == [bio_in.channel_names[i] for i in order]
+    assert_array_equal(
+        bio_out.get_image_data("TCZYX"),
+        bio_in.get_image_data("TCZYX", C=order),
+    )
+
+
+def test_cli_channel_order_rejects_incomplete_permutation(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An order that does not name every source channel fails cleanly."""
+    # Arrange
+    runner = CliRunner()
+    tiff = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+
+    # Act
+    result = runner.invoke(
+        main,
+        [str(tiff), "-d", str(tmp_path), "-s", "0", "--channel-order", "0,1"],
+    )
+
+    # Assert
+    assert result.exit_code != 0
+    assert "permutation of all 3" in result.output
+    assert not list(tmp_path.glob("*.ome.zarr"))
+
+
+def test_cli_channel_order_by_name(tmp_path: pathlib.Path) -> None:
+    """--channel-order accepts channel names, mixed with indices."""
+    # Arrange
+    runner = CliRunner()
+    tiff = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+    expected_indices = [2, 0, 1]  # Bright, EGFP, TaRFP
+
+    # Act
+    result = runner.invoke(
+        main,
+        [
+            str(tiff),
+            "-d",
+            str(tmp_path),
+            "-n",
+            "by_name",
+            "-s",
+            "0",
+            "--channel-order",
+            "Bright, EGFP, 1",
+        ],
+    )
+
+    # Assert
+    assert result.exit_code == 0, result.output
+    bio_in = BioImage(str(tiff))
+    bio_in.set_scene(0)
+    bio_out = BioImage(str(tmp_path / "by_name_Image_0.ome.zarr"))
+
+    assert bio_out.channel_names == [bio_in.channel_names[i] for i in expected_indices]
+    assert_array_equal(
+        bio_out.get_image_data("TCZYX"),
+        bio_in.get_image_data("TCZYX", C=expected_indices),
+    )
+
+
+def test_cli_channel_order_unknown_name(tmp_path: pathlib.Path) -> None:
+    """An unknown channel name fails cleanly and lists the real names."""
+    # Arrange
+    runner = CliRunner()
+    tiff = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+
+    # Act
+    result = runner.invoke(
+        main,
+        [str(tiff), "-d", str(tmp_path), "-s", "0", "--channel-order", "GFP,0,1"],
+    )
+
+    # Assert
+    assert result.exit_code != 0
+    assert "names must be among ['EGFP', 'TaRFP', 'Bright']" in result.output
+    assert not list(tmp_path.glob("*.ome.zarr"))
