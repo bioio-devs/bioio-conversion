@@ -39,10 +39,11 @@ def get_channel_colors(image: BioImage) -> List[str]:
     Return one hex color (no leading '#') per channel of the current scene.
 
     Brightfield channels are white. The remaining channels are colored by count:
-    1 -> green; 2 -> green, magenta; 3 -> cyan, yellow, magenta. Colors are
-    assigned by ascending laser (excitation) wavelength when every
-    non-brightfield channel has one, otherwise in channel order. More than three
-    channels cycle through cyan, yellow, magenta.
+    1 -> green, or white when there is no brightfield channel; 2 -> green,
+    magenta; 3 -> cyan, yellow, magenta. Colors are assigned by ascending laser
+    (excitation) wavelength when every non-brightfield channel has one,
+    otherwise in channel order. More than three channels cycle through cyan,
+    yellow, magenta.
     """
     names = image.channel_names
     ome_channels = [None] * len(names)
@@ -70,6 +71,8 @@ def get_channel_colors(image: BioImage) -> List[str]:
         fluorescent = [i for _, i in sorted(zip(wavelengths, fluorescent))]
 
     palette = PALETTES.get(len(fluorescent), PALETTES[3])
+    if len(fluorescent) == 1 and not any(brightfield):
+        palette = [WHITE]
     colors = [WHITE] * len(names)
     for slot, i in enumerate(fluorescent):
         colors[i] = palette[slot % len(palette)]

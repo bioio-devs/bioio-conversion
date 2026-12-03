@@ -40,8 +40,12 @@ def _ome_channel(
     )
 
 
-def test_one_channel_is_green() -> None:
-    assert get_channel_colors(_mock_image(["a"])) == [GREEN]
+def test_one_channel_without_brightfield_is_white() -> None:
+    assert get_channel_colors(_mock_image(["a"])) == [WHITE]
+
+
+def test_one_channel_with_brightfield_is_green() -> None:
+    assert get_channel_colors(_mock_image(["Brightfield", "a"])) == [WHITE, GREEN]
 
 
 def test_two_channels_are_green_magenta() -> None:
