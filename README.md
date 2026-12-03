@@ -141,8 +141,8 @@ conv.convert()
 By default, channels derived from the source are all white. Pass
 `auto_channel_colors=True` to assign display colors instead (ignored when
 `channels` is given): brightfield channels are white, and the remaining
-channels get green (1), green/magenta (2), or cyan/yellow/magenta (3 or more,
-cycling). Colors follow ascending laser wavelength when every non-brightfield
+channels get green (1, or white when there is no brightfield channel),
+green/magenta (2), or cyan/yellow/magenta (3 or more, cycling). Colors follow ascending laser wavelength when every non-brightfield
 channel has one, otherwise channel order.
 
 ```python
