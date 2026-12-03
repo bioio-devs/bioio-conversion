@@ -17,6 +17,7 @@ from bioio_ome_zarr.writers.ome_zarr_writer import MultiResolutionShapeSpec
 from bioio_ome_zarr.writers.utils import multiscale_chunk_size_from_memory_target
 from zarr.codecs import BloscCodec
 
+from ..channel_colors import get_channel_colors
 from ..provenance import ProvenanceBuilder, write_sidecars
 from ..sharding import (
     DEFAULT_CHUNK_LIMIT_BYTES,
@@ -143,6 +144,7 @@ class OmeZarrConverter:
         n_workers: Optional[int] = None,
         shard_limit_bytes: int = DEFAULT_SHARD_LIMIT_BYTES,
         include_provenance: bool = False,
+        auto_channel_colors: bool = False,
         provenance_reader_kwargs: Optional[Dict[str, Any]] = None,
     ) -> None:
         """
@@ -246,6 +248,11 @@ class OmeZarrConverter:
             Defaults to the number of CPU cores available to the converter.
         shard_limit_bytes : int
             Maximum uncompressed size of a level-0 shard. Default: 4 GiB.
+        auto_channel_colors : bool, default = False
+            When True and ``channels`` is not provided, assign display colors
+            via :func:`get_channel_colors` (brightfield → white, fluorescent
+            channels → a distinct palette). When False, all derived channels
+            are white.
         include_provenance : bool, default = False
             When True, write source provenance for each scene into a top-level
             ``"bioio_conversion"`` attributes block: the source's ``standard_metadata``,
@@ -299,6 +306,7 @@ class OmeZarrConverter:
         # Helpers
         self._helper_num_levels = num_levels
         self._helper_downsample_z = downsample_z
+        self._auto_channel_colors = auto_channel_colors
 
         # Chunk suggestion
         self._helper_memory_target_bytes = (
@@ -423,7 +431,10 @@ class OmeZarrConverter:
         Policy:
         - If the user explicitly provided channels, always honor them
         (even if no 'c' axis is present).
-        - Otherwise, only derive channels if a 'c' axis exists.
+        - Otherwise, only derive channels if a 'c' axis exists. Colors are white
+        unless ``auto_channel_colors`` is set, in which case they come from
+        :func:`get_channel_colors` (brightfield → white, fluorescent channels →
+        a perceptually-distinct palette).
         """
 
         # 1. User explicitly supplied channels → always use them
@@ -434,15 +445,25 @@ class OmeZarrConverter:
         if "c" not in axis_names:
             return None
 
-        # 3. Derive minimal channels from BioImage metadata, in output order
+        # 3. Derive minimal channels from BioImage metadata, auto-detecting a
+        #    display color per channel. ``self.bioimage`` is already set to the
+        #    active scene by the caller, so get_channel_colors inspects it.
         labels = list(
             self.bioimage.channel_names
             or [f"Channel:{i}" for i in range(channel_count)]
         )[:channel_count]
+        if self._auto_channel_colors:
+            colors = get_channel_colors(self.bioimage)
+            colors = [
+                colors[i] if i < len(colors) else "FFFFFF" for i in range(len(labels))
+            ]
+        else:
+            colors = ["#FFFFFF"] * len(labels)
         if channel_order is not None:
             labels = [labels[i] for i in channel_order]
+            colors = [colors[i] for i in channel_order]
 
-        return [Channel(label=lab, color="#FFFFFF") for lab in labels]
+        return [Channel(label=lab, color=col) for lab, col in zip(labels, colors)]
 
     @property
     def _is_mosaic(self) -> bool:
