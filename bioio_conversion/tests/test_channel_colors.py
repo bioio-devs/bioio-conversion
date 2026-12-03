@@ -1,5 +1,3 @@
-"""Tests for `bioio_conversion.channel_colors.get_channel_colors`."""
-
 from types import SimpleNamespace
 from typing import Optional, Sequence
 from unittest.mock import MagicMock

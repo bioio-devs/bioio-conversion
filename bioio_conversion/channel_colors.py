@@ -1,5 +1,3 @@
-"""Automatic OME-Zarr channel display colors."""
-
 import re
 from typing import List
 
