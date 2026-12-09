@@ -12,6 +12,14 @@ Subpackages
 Submodules
 ----------
 
+bioio\_conversion.channel\_colors module
+----------------------------------------
+
+.. automodule:: bioio_conversion.channel_colors
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 bioio\_conversion.provenance module
 -----------------------------------
 

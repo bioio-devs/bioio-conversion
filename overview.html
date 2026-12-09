@@ -279,7 +279,7 @@
 <li><p>Multi-scene export (<code class="docutils literal notranslate"><span class="pre">scenes=0</span></code>, list, or <code class="docutils literal notranslate"><span class="pre">None</span></code> = all)</p></li>
 <li><p>Flexible multiscale pyramid options (<code class="docutils literal notranslate"><span class="pre">level_shapes</span></code>, <code class="docutils literal notranslate"><span class="pre">num_levels</span></code>, <code class="docutils literal notranslate"><span class="pre">downsample_z</span></code>)</p></li>
 <li><p>Chunk-size tuning (<code class="docutils literal notranslate"><span class="pre">chunk_shape</span></code>, <code class="docutils literal notranslate"><span class="pre">memory_target</span></code>, <code class="docutils literal notranslate"><span class="pre">shard_shape</span></code>)</p></li>
-<li><p>Metadata options (<code class="docutils literal notranslate"><span class="pre">channels</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_names</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_units</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_types</span></code>, <code class="docutils literal notranslate"><span class="pre">physical_pixel_size</span></code>)</p></li>
+<li><p>Metadata options (<code class="docutils literal notranslate"><span class="pre">channels</span></code>, <code class="docutils literal notranslate"><span class="pre">auto_channel_colors</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_names</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_units</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_types</span></code>, <code class="docutils literal notranslate"><span class="pre">physical_pixel_size</span></code>)</p></li>
 <li><p>Output format (<code class="docutils literal notranslate"><span class="pre">zarr_format</span></code> = 2 or 3)</p></li>
 <li><p>Optional auto Dask cluster</p></li>
 </ul>
@@ -379,6 +379,20 @@
     <span class="n">source</span><span class="o">=</span><span class="s2">"multi_channel.czi"</span><span class="p">,</span>
     <span class="n">destination</span><span class="o">=</span><span class="s2">"out_channels"</span><span class="p">,</span>
     <span class="n">channels</span><span class="o">=</span><span class="n">channels</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="n">conv</span><span class="o">.</span><span class="n">convert</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>By default, channels derived from the source are all white. Pass
+<code class="docutils literal notranslate"><span class="pre">auto_channel_colors=True</span></code> to assign display colors instead (ignored when
+<code class="docutils literal notranslate"><span class="pre">channels</span></code> is given): brightfield channels are white, and the remaining
+channels get green (1, or white when there is no brightfield channel),
+green/magenta (2), or cyan/yellow/magenta (3 or more, cycling). Colors follow ascending laser wavelength when every non-brightfield
+channel has one, otherwise channel order.</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">conv</span> <span class="o">=</span> <span class="n">OmeZarrConverter</span><span class="p">(</span>
+    <span class="n">source</span><span class="o">=</span><span class="s2">"multi_channel.czi"</span><span class="p">,</span>
+    <span class="n">destination</span><span class="o">=</span><span class="s2">"out_channels"</span><span class="p">,</span>
+    <span class="n">auto_channel_colors</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="n">conv</span><span class="o">.</span><span class="n">convert</span><span class="p">()</span>
 </pre></div>

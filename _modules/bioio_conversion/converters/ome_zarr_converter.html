@@ -254,6 +254,7 @@
 <span class="kn">from</span><span class="w"> </span><span class="nn">bioio_ome_zarr.writers.utils</span><span class="w"> </span><span class="kn">import</span> <span class="n">multiscale_chunk_size_from_memory_target</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">zarr.codecs</span><span class="w"> </span><span class="kn">import</span> <span class="n">BloscCodec</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">..channel_colors</span><span class="w"> </span><span class="kn">import</span> <span class="n">get_channel_colors</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">..provenance</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProvenanceBuilder</span><span class="p">,</span> <span class="n">write_sidecars</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">..sharding</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
     <span class="n">DEFAULT_CHUNK_LIMIT_BYTES</span><span class="p">,</span>
@@ -384,6 +385,7 @@
         <span class="n">n_workers</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">shard_limit_bytes</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="n">DEFAULT_SHARD_LIMIT_BYTES</span><span class="p">,</span>
         <span class="n">include_provenance</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+        <span class="n">auto_channel_colors</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
         <span class="n">provenance_reader_kwargs</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">        </span><span class="sd">"""</span>
@@ -487,6 +489,11 @@
 <span class="sd">            Defaults to the number of CPU cores available to the converter.</span>
 <span class="sd">        shard_limit_bytes : int</span>
 <span class="sd">            Maximum uncompressed size of a level-0 shard. Default: 4 GiB.</span>
+<span class="sd">        auto_channel_colors : bool, default = False</span>
+<span class="sd">            When True and ``channels`` is not provided, assign display colors</span>
+<span class="sd">            via :func:`get_channel_colors` (brightfield → white, fluorescent</span>
+<span class="sd">            channels → a distinct palette). When False, all derived channels</span>
+<span class="sd">            are white.</span>
 <span class="sd">        include_provenance : bool, default = False</span>
 <span class="sd">            When True, write source provenance for each scene into a top-level</span>
 <span class="sd">            ``"bioio_conversion"`` attributes block: the source's ``standard_metadata``,</span>
@@ -540,6 +547,7 @@
         <span class="c1"># Helpers</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_helper_num_levels</span> <span class="o">=</span> <span class="n">num_levels</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_helper_downsample_z</span> <span class="o">=</span> <span class="n">downsample_z</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_auto_channel_colors</span> <span class="o">=</span> <span class="n">auto_channel_colors</span>
 
         <span class="c1"># Chunk suggestion</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_helper_memory_target_bytes</span> <span class="o">=</span> <span class="p">(</span>
@@ -665,7 +673,10 @@
 <span class="sd">        Policy:</span>
 <span class="sd">        - If the user explicitly provided channels, always honor them</span>
 <span class="sd">        (even if no 'c' axis is present).</span>
-<span class="sd">        - Otherwise, only derive channels if a 'c' axis exists.</span>
+<span class="sd">        - Otherwise, only derive channels if a 'c' axis exists. Colors are white</span>
+<span class="sd">        unless ``auto_channel_colors`` is set, in which case they come from</span>
+<span class="sd">        :func:`get_channel_colors` (brightfield → white, fluorescent channels →</span>
+<span class="sd">        a perceptually-distinct palette).</span>
 <span class="sd">        """</span>
 
         <span class="c1"># 1. User explicitly supplied channels → always use them</span>
@@ -676,15 +687,25 @@
         <span class="k">if</span> <span class="s2">"c"</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">axis_names</span><span class="p">:</span>
             <span class="k">return</span> <span class="kc">None</span>
 
-        <span class="c1"># 3. Derive minimal channels from BioImage metadata, in output order</span>
+        <span class="c1"># 3. Derive minimal channels from BioImage metadata, auto-detecting a</span>
+        <span class="c1">#    display color per channel. ``self.bioimage`` is already set to the</span>
+        <span class="c1">#    active scene by the caller, so get_channel_colors inspects it.</span>
         <span class="n">labels</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span><span class="o">.</span><span class="n">channel_names</span>
             <span class="ow">or</span> <span class="p">[</span><span class="sa">f</span><span class="s2">"Channel:</span><span class="si">{</span><span class="n">i</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">channel_count</span><span class="p">)]</span>
         <span class="p">)[:</span><span class="n">channel_count</span><span class="p">]</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_auto_channel_colors</span><span class="p">:</span>
+            <span class="n">colors</span> <span class="o">=</span> <span class="n">get_channel_colors</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">bioimage</span><span class="p">)</span>
+            <span class="n">colors</span> <span class="o">=</span> <span class="p">[</span>
+                <span class="n">colors</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">if</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">colors</span><span class="p">)</span> <span class="k">else</span> <span class="s2">"FFFFFF"</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">labels</span><span class="p">))</span>
+            <span class="p">]</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">colors</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"#FFFFFF"</span><span class="p">]</span> <span class="o">*</span> <span class="nb">len</span><span class="p">(</span><span class="n">labels</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">channel_order</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">labels</span> <span class="o">=</span> <span class="p">[</span><span class="n">labels</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">channel_order</span><span class="p">]</span>
+            <span class="n">colors</span> <span class="o">=</span> <span class="p">[</span><span class="n">colors</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">channel_order</span><span class="p">]</span>
 
-        <span class="k">return</span> <span class="p">[</span><span class="n">Channel</span><span class="p">(</span><span class="n">label</span><span class="o">=</span><span class="n">lab</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="s2">"#FFFFFF"</span><span class="p">)</span> <span class="k">for</span> <span class="n">lab</span> <span class="ow">in</span> <span class="n">labels</span><span class="p">]</span>
+        <span class="k">return</span> <span class="p">[</span><span class="n">Channel</span><span class="p">(</span><span class="n">label</span><span class="o">=</span><span class="n">lab</span><span class="p">,</span> <span class="n">color</span><span class="o">=</span><span class="n">col</span><span class="p">)</span> <span class="k">for</span> <span class="n">lab</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">labels</span><span class="p">,</span> <span class="n">colors</span><span class="p">)]</span>
 
     <span class="nd">@property</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">_is_mosaic</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
