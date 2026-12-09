@@ -1,4 +1,5 @@
 import itertools
+import multiprocessing
 import re
 import warnings
 from concurrent.futures import ProcessPoolExecutor
@@ -10,13 +11,13 @@ import numcodecs
 import numpy as np
 import psutil
 from bioio import BioImage
-from bioio_base.dimensions import DEFAULT_DIMENSION_ORDER, DimensionNames
-from bioio_base.reader import Reader
+from bioio_base.dimensions import DEFAULT_DIMENSION_ORDER, DimensionNames, Dimensions
 from bioio_ome_zarr.writers import Channel, OMEZarrWriter
 from bioio_ome_zarr.writers.ome_zarr_writer import MultiResolutionShapeSpec
 from bioio_ome_zarr.writers.utils import multiscale_chunk_size_from_memory_target
 from zarr.codecs import BloscCodec
 
+from ..channel_colors import get_channel_colors
 from ..provenance import ProvenanceBuilder, write_sidecars
 from ..sharding import (
     DEFAULT_CHUNK_LIMIT_BYTES,
@@ -56,6 +57,7 @@ def _write_shard_process(
     dest_bounds: _Bounds,
     channel_order: Optional[Tuple[int, ...]] = None,
     downsample_filter: Literal["nearest", "linear"] = "nearest",
+    is_mosaic: bool = False,
 ) -> None:
     """
     Read one shard from the source and write it to an already-initialized
@@ -84,10 +86,20 @@ def _write_shard_process(
         # Destination channels [lo, hi) come from the source channels they map to.
         lo, hi = src_bounds[native_order.index(DimensionNames.Channel)]
         region_kwargs[DimensionNames.Channel] = list(channel_order[lo:hi])
-    # Read the shard via the reader's get_image_data slicing.
-    shard_data = np.asarray(
-        bio.reader.get_image_data(native_order, **region_kwargs), dtype=out_dtype
-    )
+    if is_mosaic:
+        # A stitched mosaic has no sub-region read: BioImage.get_image_data
+        # materializes the whole stitched scene -- per shard. Select from the
+        # lazy dask array instead so a shard costs only the tiles and planes it
+        # actually overlaps. Selecting by axis name also covers readers whose
+        # stitched axes BioImage pads out to TCZYX.
+        shard_data = np.asarray(
+            bio.get_image_dask_data(native_order, **region_kwargs), dtype=out_dtype
+        )
+    else:
+        # Read the shard via the reader's get_image_data slicing.
+        shard_data = np.asarray(
+            bio.reader.get_image_data(native_order, **region_kwargs), dtype=out_dtype
+        )
 
     # Attach to the store the parent already initialized and write this shard.
     writer = OMEZarrWriter.open(store_path, downsample_filter=downsample_filter)
@@ -134,6 +146,7 @@ class OmeZarrConverter:
         n_workers: Optional[int] = None,
         shard_limit_bytes: int = DEFAULT_SHARD_LIMIT_BYTES,
         include_provenance: bool = False,
+        auto_channel_colors: bool = False,
         provenance_reader_kwargs: Optional[Dict[str, Any]] = None,
     ) -> None:
         """
@@ -241,6 +254,11 @@ class OmeZarrConverter:
             Defaults to the number of CPU cores available to the converter.
         shard_limit_bytes : int
             Maximum uncompressed size of a level-0 shard. Default: 4 GiB.
+        auto_channel_colors : bool, default = False
+            When True and ``channels`` is not provided, assign display colors
+            via :func:`get_channel_colors` (brightfield → white, fluorescent
+            channels → a distinct palette). When False, all derived channels
+            are white.
         include_provenance : bool, default = False
             When True, write source provenance for each scene into a top-level
             ``"bioio_conversion"`` attributes block: the source's ``standard_metadata``,
@@ -295,6 +313,7 @@ class OmeZarrConverter:
         self._helper_num_levels = num_levels
         self._helper_downsample_z = downsample_z
         self._downsample_filter = downsample_filter
+        self._auto_channel_colors = auto_channel_colors
 
         # Chunk suggestion
         self._helper_memory_target_bytes = (
@@ -419,7 +438,10 @@ class OmeZarrConverter:
         Policy:
         - If the user explicitly provided channels, always honor them
         (even if no 'c' axis is present).
-        - Otherwise, only derive channels if a 'c' axis exists.
+        - Otherwise, only derive channels if a 'c' axis exists. Colors are white
+        unless ``auto_channel_colors`` is set, in which case they come from
+        :func:`get_channel_colors` (brightfield → white, fluorescent channels →
+        a perceptually-distinct palette).
         """
 
         # 1. User explicitly supplied channels → always use them
@@ -430,15 +452,41 @@ class OmeZarrConverter:
         if "c" not in axis_names:
             return None
 
-        # 3. Derive minimal channels from BioImage metadata, in output order
+        # 3. Derive minimal channels from BioImage metadata, auto-detecting a
+        #    display color per channel. ``self.bioimage`` is already set to the
+        #    active scene by the caller, so get_channel_colors inspects it.
         labels = list(
             self.bioimage.channel_names
             or [f"Channel:{i}" for i in range(channel_count)]
         )[:channel_count]
+        if self._auto_channel_colors:
+            colors = get_channel_colors(self.bioimage)
+            colors = [
+                colors[i] if i < len(colors) else "FFFFFF" for i in range(len(labels))
+            ]
+        else:
+            colors = ["#FFFFFF"] * len(labels)
         if channel_order is not None:
             labels = [labels[i] for i in channel_order]
+            colors = [colors[i] for i in channel_order]
 
-        return [Channel(label=lab, color="#FFFFFF") for lab in labels]
+        return [Channel(label=lab, color=col) for lab, col in zip(labels, colors)]
+
+    @property
+    def _is_mosaic(self) -> bool:
+        """True when the reader exposes a scene as mosaic tiles to be stitched."""
+        return DimensionNames.MosaicTile in self.bioimage.reader.dims.order
+
+    @property
+    def _native_dims(self) -> Dimensions:
+        """
+        The dims we convert, taken from the reader: it reports the format's own
+        axes (CYX, CZYX, TCZYX), while ``BioImage`` pads them out to a full
+        TCZYX, which would add singleton axes the source does not have. A mosaic
+        reader is the exception -- there the reader's axes carry an M that only
+        ``BioImage`` resolves, by stitching the tiles into one scene.
+        """
+        return (self.bioimage if self._is_mosaic else self.bioimage.reader).dims
 
     def _native_axes_and_shape_for_scene(
         self, scene_index: int
@@ -448,10 +496,10 @@ class OmeZarrConverter:
         axis order & shape. This reflects CYX, CZYX, TCZYX, etc.
         """
         self.bioimage.set_scene(scene_index)
-        r = self.bioimage.reader
-        order = r.dims.order.upper()
+        dims = self._native_dims
+        order = dims.order.upper()
         axis_names = [c.lower() for c in order]
-        shape = tuple(int(getattr(r.dims, ax)) for ax in order)
+        shape = tuple(int(getattr(dims, ax)) for ax in order)
         return axis_names, shape
 
     def _round_shape(
@@ -547,8 +595,12 @@ class OmeZarrConverter:
         for idx in self.scene_indices:
             self._resolve_channel_order(idx)
 
-        # A single process pool spans *all* scenes
-        pool = ProcessPoolExecutor(max_workers=self._n_workers)
+        # A single process pool spans *all* scenes. Spawn instead of fork, which
+        # can deadlock on thread state inherited from the parent.
+        pool = ProcessPoolExecutor(
+            max_workers=self._n_workers,
+            mp_context=multiprocessing.get_context("spawn"),
+        )
         futures: List[Any] = []
         try:
             for scene_index in self.scene_indices:
@@ -596,8 +648,7 @@ class OmeZarrConverter:
         axis_names, level0_shape = self._native_axes_and_shape_for_scene(scene_index)
 
         # (2) Channels
-        r = bio.reader
-        ccount = int(getattr(r.dims, "C", 1)) if "c" in axis_names else 0
+        ccount = int(getattr(self._native_dims, "C", 1)) if "c" in axis_names else 0
         channel_order = self._resolve_channel_order(scene_index)
         channels = self._resolve_channels(axis_names, ccount, channel_order)
         pps = self._infer_physical_pixel_sizes(axis_names)
@@ -684,8 +735,7 @@ class OmeZarrConverter:
 
         # (6) Read pixels from the reader in its native axis order
         bio.set_scene(scene_index)
-        r = bio.reader
-        native_order = r.dims.order.upper()
+        native_order = self._native_dims.order.upper()
 
         # (7) Write — each call covers exactly one shard boundary at every
         # pyramid level, so shards can be written in any order independently.
@@ -708,12 +758,18 @@ class OmeZarrConverter:
                     dest_bounds,
                     channel_order,
                     self._downsample_filter,
+                    self._is_mosaic,
                 )
                 scene_futures.append(pool.submit(_write_shard_process, *task))
         else:
             t_ax = dims.index("T") if "t" in axis_names else None
             self._write_fallback(
-                writer, r, native_order, t_ax, level0_shape, channel_order
+                writer,
+                self.bioimage,
+                native_order,
+                t_ax,
+                level0_shape,
+                channel_order,
             )
         return scene_futures
 
@@ -778,7 +834,7 @@ class OmeZarrConverter:
     def _write_fallback(
         self,
         writer: OMEZarrWriter,
-        reader: Reader,
+        bio: BioImage,
         native_order: str,
         t_ax: Optional[int],
         level0_shape: Tuple[int, ...],
@@ -819,5 +875,5 @@ class OmeZarrConverter:
 
             # get_image_dask_data slices lazily, so .compute() only materializes
             # this batch — not the whole image.
-            batch = reader.get_image_dask_data(native_order, **read_kwargs)
+            batch = bio.get_image_dask_data(native_order, **read_kwargs)
             writer.write_region(batch.compute(), tuple(dest_slices))

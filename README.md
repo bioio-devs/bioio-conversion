@@ -41,7 +41,7 @@ pip install bioio-conversion
     * Flexible multiscale pyramid options (`level_shapes`, `num_levels`, `downsample_z`, `downsample_filter`)
       (`downsample_filter="linear"` is not for segmentations or label images)
     * Chunk-size tuning (`chunk_shape`, `memory_target`, `shard_shape`)
-    * Metadata options (`channels`, `axes_names`, `axes_units`, `axes_types`, `physical_pixel_size`)
+    * Metadata options (`channels`, `auto_channel_colors`, `axes_names`, `axes_units`, `axes_types`, `physical_pixel_size`)
     * Output format (`zarr_format` = 2 or 3)
     * Optional auto Dask cluster
   * **Import path**:
@@ -135,6 +135,22 @@ conv = OmeZarrConverter(
     source="multi_channel.czi",
     destination="out_channels",
     channels=channels,
+)
+conv.convert()
+```
+
+By default, channels derived from the source are all white. Pass
+`auto_channel_colors=True` to assign display colors instead (ignored when
+`channels` is given): brightfield channels are white, and the remaining
+channels get green (1, or white when there is no brightfield channel),
+green/magenta (2), or cyan/yellow/magenta (3 or more, cycling). Colors follow ascending laser wavelength when every non-brightfield
+channel has one, otherwise channel order.
+
+```python
+conv = OmeZarrConverter(
+    source="multi_channel.czi",
+    destination="out_channels",
+    auto_channel_colors=True,
 )
 conv.convert()
 ```

@@ -4,6 +4,7 @@ import re
 from typing import List, Literal, Optional, Tuple, Union
 
 import pytest
+import zarr
 from bioio import BioImage
 from numpy.testing import assert_array_equal
 
@@ -516,6 +517,28 @@ def test_channel_order_keeps_explicit_channels_as_given(
 
 
 @pytest.mark.parametrize(
+    "auto_channel_colors, expected",
+    [(False, ["FFFFFF"] * 3), (True, ["00FF00", "FF00FF", "FFFFFF"])],
+    ids=["off-by-default-white", "on-auto-colors"],
+)
+def test_auto_channel_colors_flag(
+    tmp_path: pathlib.Path, auto_channel_colors: bool, expected: List[str]
+) -> None:
+    OmeZarrConverter(
+        source=str(LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"),
+        destination=str(tmp_path),
+        name="colors",
+        scenes=0,
+        auto_channel_colors=auto_channel_colors,
+    ).convert()
+
+    root = zarr.open_group(str(tmp_path / "colors_Image_0.ome.zarr"), mode="r")
+    attrs = root.attrs.asdict()
+    channels = (attrs.get("ome") or attrs)["omero"]["channels"]
+    assert [c["color"].lstrip("#").upper() for c in channels] == expected
+
+
+@pytest.mark.parametrize(
     "channel_order, match",
     [
         ([0, 1], "permutation of all 3"),  # too short
@@ -628,3 +651,39 @@ def test_channel_order_rejects_bad_names(
         ).convert()
 
     assert not list(tmp_path.glob("*.ome.zarr"))
+
+
+@pytest.mark.parametrize(
+    "filename, reader_order",
+    [
+        ("tiled.lif", "MTCZYX"),  # 165 tiles -> several shards
+        ("mosaic_test.czi", "TCZMYX"),
+        ("Multiscene_CZI_3Scenes.czi", "CMYX"),
+    ],
+)
+def test_mosaic_source_converts_stitched(
+    tmp_path: pathlib.Path, filename: str, reader_order: str
+) -> None:
+    src_path = LOCAL_RESOURCES_DIR / filename
+    bio_in = BioImage(str(src_path))
+    assert bio_in.reader.dims.order == reader_order
+
+    OmeZarrConverter(
+        source=str(src_path),
+        destination=str(tmp_path),
+        name="stitched",
+        scenes=0,
+        zarr_format=3,
+        shard_limit_bytes=32 * 1024 * 1024,
+        n_workers=2,
+    ).convert()
+
+    store_path = next(tmp_path.glob("stitched*.ome.zarr"))
+    bio_out = BioImage(str(store_path)).reader
+    bio_out.set_scene(0)
+
+    assert "M" not in bio_out.dims.order
+    assert bio_in.shape == bio_out.shape
+    assert bio_in.dtype == bio_out.dtype
+    assert list(bio_in.channel_names) == list(bio_out.channel_names)
+    assert_array_equal(bio_out.get_image_data(), bio_in.get_image_data())
