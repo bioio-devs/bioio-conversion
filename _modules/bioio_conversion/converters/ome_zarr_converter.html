@@ -241,7 +241,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">warnings</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">concurrent.futures</span><span class="w"> </span><span class="kn">import</span> <span class="n">ProcessPoolExecutor</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Any</span><span class="p">,</span> <span class="n">Dict</span><span class="p">,</span> <span class="n">List</span><span class="p">,</span> <span class="n">Literal</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span><span class="p">,</span> <span class="n">Tuple</span><span class="p">,</span> <span class="n">Union</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">fsspec</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">numcodecs</span>
@@ -293,6 +293,7 @@
     <span class="n">src_bounds</span><span class="p">:</span> <span class="n">_Bounds</span><span class="p">,</span>
     <span class="n">dest_bounds</span><span class="p">:</span> <span class="n">_Bounds</span><span class="p">,</span>
     <span class="n">channel_order</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="o">...</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">downsample_filter</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">"nearest"</span><span class="p">,</span> <span class="s2">"linear"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nearest"</span><span class="p">,</span>
     <span class="n">is_mosaic</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
 <span class="w">    </span><span class="sd">"""</span>
@@ -338,7 +339,7 @@
         <span class="p">)</span>
 
     <span class="c1"># Attach to the store the parent already initialized and write this shard.</span>
-    <span class="n">writer</span> <span class="o">=</span> <span class="n">OMEZarrWriter</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">store_path</span><span class="p">)</span>
+    <span class="n">writer</span> <span class="o">=</span> <span class="n">OMEZarrWriter</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">store_path</span><span class="p">,</span> <span class="n">downsample_filter</span><span class="o">=</span><span class="n">downsample_filter</span><span class="p">)</span>
     <span class="n">writer</span><span class="o">.</span><span class="n">write_region</span><span class="p">(</span><span class="n">shard_data</span><span class="p">,</span> <span class="n">dest_region</span><span class="p">)</span>
 
 
@@ -377,6 +378,7 @@
         <span class="n">physical_pixel_size</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">List</span><span class="p">[</span><span class="nb">float</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">num_levels</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">downsample_z</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+        <span class="n">downsample_filter</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">"nearest"</span><span class="p">,</span> <span class="s2">"linear"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nearest"</span><span class="p">,</span>
         <span class="n">memory_target</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">start_t_src</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
         <span class="n">start_t_dest</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -468,6 +470,10 @@
 <span class="sd">        downsample_z : bool, default = False</span>
 <span class="sd">            Also halve Z at each level when building the ``num_levels`` pyramid.</span>
 <span class="sd">            Ignored if ``level_shapes`` is provided.</span>
+<span class="sd">        downsample_filter : Literal["nearest", "linear"], default = "nearest"</span>
+<span class="sd">            Filter used to downsample lower pyramid levels. Do not use</span>
+<span class="sd">            ``"linear"`` for segmentations or label images, since interpolation</span>
+<span class="sd">            creates label values that are not in the data.</span>
 <span class="sd">        memory_target : Optional[int]</span>
 <span class="sd">            Chunk budget in bytes.  For ``zarr_format=3`` this is passed as</span>
 <span class="sd">            ``chunk_limit_bytes`` to the auto-chunk/shard layout; for other</span>
@@ -547,6 +553,7 @@
         <span class="c1"># Helpers</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_helper_num_levels</span> <span class="o">=</span> <span class="n">num_levels</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_helper_downsample_z</span> <span class="o">=</span> <span class="n">downsample_z</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_downsample_filter</span> <span class="o">=</span> <span class="n">downsample_filter</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_auto_channel_colors</span> <span class="o">=</span> <span class="n">auto_channel_colors</span>
 
         <span class="c1"># Chunk suggestion</span>
@@ -963,6 +970,7 @@
                     <span class="s2">"axes_units"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_infer_axes_units</span><span class="p">(</span><span class="n">axis_names</span><span class="p">),</span>
                     <span class="s2">"physical_pixel_size"</span><span class="p">:</span> <span class="n">pps</span><span class="p">,</span>
                     <span class="s2">"attributes"</span><span class="p">:</span> <span class="n">bioio_attrs</span><span class="p">,</span>
+                    <span class="s2">"downsample_filter"</span><span class="p">:</span> <span class="bp">self</span><span class="o">.</span><span class="n">_downsample_filter</span><span class="p">,</span>
                 <span class="p">}</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
                 <span class="k">if</span> <span class="n">v</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
             <span class="p">},</span>
@@ -994,6 +1002,7 @@
                     <span class="n">src_bounds</span><span class="p">,</span>
                     <span class="n">dest_bounds</span><span class="p">,</span>
                     <span class="n">channel_order</span><span class="p">,</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_downsample_filter</span><span class="p">,</span>
                     <span class="bp">self</span><span class="o">.</span><span class="n">_is_mosaic</span><span class="p">,</span>
                 <span class="p">)</span>
                 <span class="n">scene_futures</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">pool</span><span class="o">.</span><span class="n">submit</span><span class="p">(</span><span class="n">_write_shard_process</span><span class="p">,</span> <span class="o">*</span><span class="n">task</span><span class="p">))</span>

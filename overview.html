@@ -277,7 +277,8 @@
 <li><p><strong>Features</strong>:</p>
 <ul class="simple">
 <li><p>Multi-scene export (<code class="docutils literal notranslate"><span class="pre">scenes=0</span></code>, list, or <code class="docutils literal notranslate"><span class="pre">None</span></code> = all)</p></li>
-<li><p>Flexible multiscale pyramid options (<code class="docutils literal notranslate"><span class="pre">level_shapes</span></code>, <code class="docutils literal notranslate"><span class="pre">num_levels</span></code>, <code class="docutils literal notranslate"><span class="pre">downsample_z</span></code>)</p></li>
+<li><p>Flexible multiscale pyramid options (<code class="docutils literal notranslate"><span class="pre">level_shapes</span></code>, <code class="docutils literal notranslate"><span class="pre">num_levels</span></code>, <code class="docutils literal notranslate"><span class="pre">downsample_z</span></code>, <code class="docutils literal notranslate"><span class="pre">downsample_filter</span></code>)
+(<code class="docutils literal notranslate"><span class="pre">downsample_filter=&quot;linear&quot;</span></code> is not for segmentations or label images)</p></li>
 <li><p>Chunk-size tuning (<code class="docutils literal notranslate"><span class="pre">chunk_shape</span></code>, <code class="docutils literal notranslate"><span class="pre">memory_target</span></code>, <code class="docutils literal notranslate"><span class="pre">shard_shape</span></code>)</p></li>
 <li><p>Metadata options (<code class="docutils literal notranslate"><span class="pre">channels</span></code>, <code class="docutils literal notranslate"><span class="pre">auto_channel_colors</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_names</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_units</span></code>, <code class="docutils literal notranslate"><span class="pre">axes_types</span></code>, <code class="docutils literal notranslate"><span class="pre">physical_pixel_size</span></code>)</p></li>
 <li><p>Output format (<code class="docutils literal notranslate"><span class="pre">zarr_format</span></code> = 2 or 3)</p></li>
@@ -511,6 +512,9 @@ provided (and <code class="docutils literal notranslate"><span class="pre">--lev
 (and optionally Z).</p></li>
 <li><p><code class="docutils literal notranslate"><span class="pre">--downsample-z</span></code>: when used with <code class="docutils literal notranslate"><span class="pre">--num-levels</span></code>, also halves the Z
 dimension at each level if a Z axis exists.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">--downsample-filter</span></code>: <code class="docutils literal notranslate"><span class="pre">nearest</span></code> (default) or <code class="docutils literal notranslate"><span class="pre">linear</span></code>. <strong>Do not use
+<code class="docutils literal notranslate"><span class="pre">linear</span></code> for segmentations or label images</strong>: interpolation creates label
+values that are not in the data.</p></li>
 </ul>
 <p><strong>Chunking / sharding (advanced)</strong></p>
 <ul class="simple">
