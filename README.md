@@ -38,7 +38,8 @@ pip install bioio-conversion
   * **Features**:
 
     * Multi-scene export (`scenes=0`, list, or `None` = all)
-    * Flexible multiscale pyramid options (`level_shapes`, `num_levels`, `downsample_z`)
+    * Flexible multiscale pyramid options (`level_shapes`, `num_levels`, `downsample_z`, `downsample_filter`)
+      (`downsample_filter="linear"` is not for segmentations or label images)
     * Chunk-size tuning (`chunk_shape`, `memory_target`, `shard_shape`)
     * Metadata options (`channels`, `auto_channel_colors`, `axes_names`, `axes_units`, `axes_types`, `physical_pixel_size`)
     * Output format (`zarr_format` = 2 or 3)
@@ -269,6 +270,9 @@ bioio-convert SOURCE -d DESTINATION [options]
   (and optionally Z).
 * `--downsample-z`: when used with `--num-levels`, also halves the Z
   dimension at each level if a Z axis exists.
+* `--downsample-filter`: `nearest` (default) or `linear`. **Do not use
+  `linear` for segmentations or label images**: interpolation creates label
+  values that are not in the data.
 
 **Chunking / sharding (advanced)**
 

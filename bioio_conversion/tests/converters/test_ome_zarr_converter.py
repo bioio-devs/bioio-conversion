@@ -1,7 +1,7 @@
 import os
 import pathlib
 import re
-from typing import List, Optional, Tuple, Union
+from typing import List, Literal, Optional, Tuple, Union
 
 import pytest
 import zarr
@@ -203,6 +203,35 @@ def test_zarr_resolution_levels(
 
     actual_shapes = [tuple(reader.resolution_level_dims[i]) for i in exp_levels]
     assert actual_shapes == expected_shapes
+
+
+@pytest.mark.parametrize("zarr_format", [2, 3])
+def test_downsample_filter_linear_changes_lower_levels(
+    tmp_path: pathlib.Path, zarr_format: int
+) -> None:
+    # Arrange
+    src_path = LOCAL_RESOURCES_DIR / "s_3_t_1_c_3_z_5.ome.tiff"
+
+    # Act
+    filters: Tuple[Literal["nearest", "linear"], ...] = ("nearest", "linear")
+    for downsample_filter in filters:
+        OmeZarrConverter(
+            source=str(src_path),
+            destination=str(tmp_path),
+            name=downsample_filter,
+            scenes=0,
+            num_levels=2,
+            zarr_format=zarr_format,
+            downsample_filter=downsample_filter,
+        ).convert()
+
+    # Assert
+    nearest = BioImage(str(tmp_path / "nearest_Image_0.ome.zarr")).reader
+    linear = BioImage(str(tmp_path / "linear_Image_0.ome.zarr")).reader
+    assert_array_equal(nearest.get_image_data("TCZYX"), linear.get_image_data("TCZYX"))
+    nearest.set_resolution_level(1)
+    linear.set_resolution_level(1)
+    assert not (nearest.get_image_data("TCZYX") == linear.get_image_data("TCZYX")).all()
 
 
 @pytest.mark.parametrize(
